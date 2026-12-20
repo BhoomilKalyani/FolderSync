@@ -16,7 +16,12 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: windows-latest   # SignPath Foundation only signs builds from GitHub-hosted runners
+
+    env:
+      # Code signing (free, via the SignPath Foundation) switches on once the repository variable
+      # SIGNPATH_ORGANIZATION_ID exists. Until then releases build unsigned, exactly as before.
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -47,9 +52,102 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
+      - name: Publish the app
+        shell: pwsh
+        run: .\build-installer.ps1 -Version ${{ steps.ver.outputs.version }} -Stage Publish
+
+      # ---- Sign our own binaries before they go into the installer ----
+      # upload-artifact strips the common 'publish/' folder, so the artifact holds the two files at
+      # its root - which is what the 'app-files' artifact configuration in SignPath expects.
+      - name: Upload unsigned app files for signing
+        id: upload-app
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: |
+            publish/FolderSync.exe
+            publish/FolderSync.dll
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign app files (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'FolderSync' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: app-files
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion: true
+          # release-signing needs a manual approval in SignPath, so give yourself time to click it.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-app
+
+      - name: Put the signed app files back
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($name in 'FolderSync.exe', 'FolderSync.dll') {
+            $signed = Get-ChildItem signed-app -Recurse -File -Filter $name | Select-Object -First 1
+            if (-not $signed) { throw "SignPath did not return $name" }
+            Copy-Item -LiteralPath $signed.FullName -Destination "publish\$name" -Force
+            $sig = Get-AuthenticodeSignature -LiteralPath "publish\$name"
+            if ($sig.Status -ne 'Valid') { throw "$name signature is $($sig.Status): $($sig.StatusMessage)" }
+            Write-Host "$name signed by $($sig.SignerCertificate.Subject)"
+          }
+
       - name: Build installer
         shell: pwsh
-        run: .\build-installer.ps1 -Version ${{ steps.ver.outputs.version }}
+        run: .\build-installer.ps1 -Version ${{ steps.ver.outputs.version }} -Stage Installer
+
+      # ---- Sign the installer itself: this is the file SmartScreen looks at ----
+      - name: Upload unsigned installer for signing
+        id: upload-setup
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: dist/FolderSyncSetup-${{ steps.ver.outputs.version }}.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign installer (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'FolderSync' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installer
+
+      - name: Put the signed installer back
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $name = 'FolderSyncSetup-${{ steps.ver.outputs.version }}.exe'
+          $signed = Get-ChildItem signed-installer -Recurse -File -Filter $name | Select-Object -First 1
+          if (-not $signed) { throw "SignPath did not return $name" }
+          Copy-Item -LiteralPath $signed.FullName -Destination "dist\$name" -Force
+          $sig = Get-AuthenticodeSignature -LiteralPath "dist\$name"
+          if ($sig.Status -ne 'Valid') { throw "$name signature is $($sig.Status): $($sig.StatusMessage)" }
+          Write-Host "$name signed by $($sig.SignerCertificate.Subject)"
+
+      - name: Note that this release is unsigned
+        if: env.SIGN != 'true'
+        run: echo "::warning::SIGNPATH_ORGANIZATION_ID is not set, so this release is NOT code-signed."
+
+      # Must come after signing: signing changes the installer's bytes, and so its SHA-256.
+      - name: Write checksum
+        shell: pwsh
+        run: .\build-installer.ps1 -Version ${{ steps.ver.outputs.version }} -Stage Checksum
 
       - name: Publish the release with the installer attached
         shell: pwsh

@@ -501,10 +501,13 @@ tasks alone (Windows has one set per user, so a test copy may look at them but n
 1. Bump `<Version>` in `FolderSync.csproj`, then commit.
 2. Tag it with a matching `v` prefix and push the tag, e.g. `git tag v1.1.1 && git push origin v1.1.1`
 
-That's it — the **Release** workflow runs the tests, builds the installer and publishes the GitHub
+That's it — the **Release** workflow runs the tests, builds the installer, code-signs the app and
+the installer through SignPath (see [Code signing policy](#code-signing-policy)), and publishes the GitHub
 release with the `.exe` and its `.sha256` attached, then reads the release back to confirm GitHub
-reports the same checksum. To do it by hand instead, run `.\build-installer.ps1` and upload both
-`dist\FolderSyncSetup-<version>.exe` and `dist\FolderSyncSetup-<version>.exe.sha256` yourself.
+reports the same checksum. Signing is skipped, with a warning, until the `SIGNPATH_ORGANIZATION_ID`
+repository variable is set. To do it by hand instead, run `.\build-installer.ps1` and upload both
+`dist\FolderSyncSetup-<version>.exe` and `dist\FolderSyncSetup-<version>.exe.sha256` yourself
+(a local build is not signed).
 
 Existing installs compare the release **tag** against their own version, download the `Setup`
 `.exe` asset, and run it only if it matches both GitHub's digest for the asset and the `.sha256`
@@ -760,6 +763,43 @@ Correctness and robustness only — no new features.
 - First release: mirror one folder to several destinations, scheduling via Task Scheduler
   (including at sign-in and screen unlock), preview, email notifications, deletion safety net,
   health check, exclusion lists, system tray, and one-click updates.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- **What is signed:** `FolderSync.exe`, `FolderSync.dll` and `FolderSyncSetup-<version>.exe` —
+  only files built from this repository. The bundled .NET runtime and NuGet packages keep their
+  own publishers' signatures.
+- **How:** every release is built from source by the [Release workflow](.github/workflows/release.yml)
+  on GitHub-hosted runners, then submitted to SignPath. Nothing built on a personal machine is signed.
+
+**Team roles**
+
+| Role | Members |
+|---|---|
+| Committers and reviewers | [Bhoomil Kalyani](https://github.com/BhoomilKalyani) |
+| Approvers | [Bhoomil Kalyani](https://github.com/BhoomilKalyani) |
+
+Contributions from anyone else are merged only after review by a committer.
+
+**Privacy policy**
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. Specifically:
+
+- **Update check** — when *Check for updates* is on (the default; turn it off in **Settings**),
+  the app asks the GitHub API (`api.github.com`) for the latest release of this repository and
+  downloads the installer only when you click **Update Now**. No personal data or usage data is sent.
+- **Email notifications** — sent only if you configure them, and only to the mail server and
+  recipients you enter.
+- **Syncing** copies files between folders you choose on your own PC. Any upload to OneDrive,
+  iCloud or Google Drive is done by those providers' own apps, not by Folder Sync.
+
+There is no telemetry, analytics or crash reporting.
 
 ---
 
