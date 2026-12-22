@@ -501,13 +501,15 @@ tasks alone (Windows has one set per user, so a test copy may look at them but n
 1. Bump `<Version>` in `FolderSync.csproj`, then commit.
 2. Tag it with a matching `v` prefix and push the tag, e.g. `git tag v1.1.1 && git push origin v1.1.1`
 
-That's it — the **Release** workflow runs the tests, builds the installer, code-signs the app and
-the installer through SignPath (see [Code signing policy](#code-signing-policy)), and publishes the GitHub
+That's it — the **Release** workflow runs the tests, builds the installer and publishes the GitHub
 release with the `.exe` and its `.sha256` attached, then reads the release back to confirm GitHub
-reports the same checksum. Signing is skipped, with a warning, until the `SIGNPATH_ORGANIZATION_ID`
-repository variable is set. To do it by hand instead, run `.\build-installer.ps1` and upload both
-`dist\FolderSyncSetup-<version>.exe` and `dist\FolderSyncSetup-<version>.exe.sha256` yourself
-(a local build is not signed).
+reports the same checksum. To do it by hand instead, run `.\build-installer.ps1` and upload both
+`dist\FolderSyncSetup-<version>.exe` and `dist\FolderSyncSetup-<version>.exe.sha256` yourself.
+
+The workflow also contains optional code-signing steps (SignPath). They are skipped, with a
+warning, unless the `SIGNPATH_ORGANIZATION_ID` repository variable is set — so releases are
+currently **not** code-signed. `build-installer.ps1 -Stage Publish|Installer|Checksum` runs one
+step at a time so a signing step can sit between them.
 
 Existing installs compare the release **tag** against their own version, download the `Setup`
 `.exe` asset, and run it only if it matches both GitHub's digest for the asset and the `.sha256`
@@ -766,27 +768,7 @@ Correctness and robustness only — no new features.
 
 ---
 
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
-- **What is signed:** `FolderSync.exe`, `FolderSync.dll` and `FolderSyncSetup-<version>.exe` —
-  only files built from this repository. The bundled .NET runtime and NuGet packages keep their
-  own publishers' signatures.
-- **How:** every release is built from source by the [Release workflow](.github/workflows/release.yml)
-  on GitHub-hosted runners, then submitted to SignPath. Nothing built on a personal machine is signed.
-
-**Team roles**
-
-| Role | Members |
-|---|---|
-| Committers and reviewers | [Bhoomil Kalyani](https://github.com/BhoomilKalyani) |
-| Approvers | [Bhoomil Kalyani](https://github.com/BhoomilKalyani) |
-
-Contributions from anyone else are merged only after review by a committer.
-
-**Privacy policy**
+## Privacy policy
 
 This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it. Specifically:
